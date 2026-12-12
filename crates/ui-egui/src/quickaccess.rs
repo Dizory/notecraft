@@ -211,7 +211,7 @@ pub fn show(ui: &mut Ui, config: &mut Config, enabled: Enabled, t: &Tokens) -> (
 }
 
 fn button(ui: &mut Ui, cmd: Command, enabled: bool, t: &Tokens) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(BTN, BTN), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(BTN.max(ui.spacing().interact_size.y)), Sense::click());
     let painter = ui.painter_at(rect);
     if enabled && resp.hovered() {
         painter.rect_filled(rect, 3.0, t.row_hover);
@@ -227,7 +227,7 @@ fn button(ui: &mut Ui, cmd: Command, enabled: bool, t: &Tokens) -> egui::Respons
 
 /// The small arrow at the end of the strip, drawn as a triangle pointing down.
 fn customize_button(ui: &mut Ui, t: &Tokens) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(18.0, BTN), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(if ui.spacing().interact_size.y >= 44.0 { vec2(44.0, 44.0) } else { vec2(18.0, BTN) }, Sense::click());
     let painter = ui.painter_at(rect);
     if resp.hovered() {
         painter.rect_filled(rect, 3.0, t.row_hover);

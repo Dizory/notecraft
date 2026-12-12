@@ -103,6 +103,7 @@ mod microphone_privacy;
 #[cfg(target_os = "macos")]
 #[path = "app/voice.mac.rs"]
 mod microphone_privacy;
+mod mobile;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 #[path = "app/picture_source.rs"]
 mod picture_source;
@@ -2509,6 +2510,7 @@ pub struct NoteCraftApp {
     /// The window is phone-width, so it shows the notebooks or the page, not both
     /// (`compact.rs`, issue #12). Worked out from the window's width every frame.
     compact: bool,
+    mobile_tools: bool,
     /// The compact layout turned Full page on itself, so a wider window turns it off again.
     compact_full_page: bool,
     /// A page was opened since the last frame: the compact layout shows it.
@@ -2831,6 +2833,7 @@ impl NoteCraftApp {
             unread_checked: None,
             full_page: false,
             compact: false,
+            mobile_tools: false,
             compact_full_page: false,
             page_opened: false,
             title_focus_pending: false,
@@ -4247,7 +4250,12 @@ impl NoteCraftApp {
     /// Works out the phone-width layout for this frame (`compact.rs`). An opened page fills a
     /// compact window; a window that grows wide again shows the notebooks beside the page.
     fn compact_layout(&mut self, ctx: &Context) {
-        let compact = crate::compact::is_compact(ctx.content_rect().width());
+        let size = ctx.content_rect().size();
+        let touch = cfg!(any(target_os = "android", target_os = "ios")) || self.stylus.diagnostics().touch_events > 0;
+        let compact = crate::compact::phone_layout(size.x, size.y, touch);
+        if self.mobile_tools && (!compact || self.backstage.is_some() || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))) {
+            self.mobile_tools = false;
+        }
         if compact != self.compact {
             self.compact = compact;
             if !compact && self.compact_full_page {
@@ -4289,6 +4297,10 @@ impl NoteCraftApp {
         }
         if !self.search.is_empty() {
             self.dismiss_search();
+            return true;
+        }
+        if self.mobile_tools {
+            self.mobile_tools = false;
             return true;
         }
         if self.ribbon_peek || self.painter.is_some() {
@@ -7428,7 +7440,8 @@ impl NoteCraftApp {
         let width = ui.available_width();
         // A row can be taken hold of and dragged elsewhere in the pane (see `navdrag`); a press
         // that hardly moves is still a click.
-        let (_, rect) = ui.allocate_space(vec2(width, ROW_HEIGHT));
+        let height = if self.compact { 48.0 } else { ROW_HEIGHT };
+        let (_, rect) = ui.allocate_space(vec2(width, height));
         let resp = ui.interact(rect, ui.make_persistent_id(("navigation-row", &node.path)), Sense::click_and_drag());
         // Asked for from the keyboard (Ctrl+Alt+G, Ctrl+Shift+G, issue #514).
         if self.nav_focus.as_deref() == Some(node.path.as_path()) {
@@ -7446,7 +7459,8 @@ impl NoteCraftApp {
         }
         let x0 = rect.min.x + (depth as f32 * INDENT).min(rect.width() * 0.42) + 3.0;
         let cy = rect.center().y;
-        let chevron_rect = egui::Rect::from_min_size(egui::pos2(x0, rect.min.y), vec2(19.0, ROW_HEIGHT));
+        let indent = if self.compact && has_kids { 44.0 } else { 19.0 };
+        let chevron_rect = egui::Rect::from_min_size(egui::pos2(x0, rect.min.y), vec2(indent, height));
         if has_kids {
             let disclosure = ui.interact(chevron_rect, resp.id.with("disclosure"), Sense::click());
             let title = &[("title", node.info.title.as_str())];
@@ -7491,24 +7505,31 @@ impl NoteCraftApp {
         };
         // The left edge identifies the active location independently of the focus outline.
         if active {
-            let edge = egui::Rect::from_min_size(egui::pos2(rect.min.x, rect.min.y + 3.0), vec2(3.0, ROW_HEIGHT - 6.0));
+            let edge = egui::Rect::from_min_size(egui::pos2(rect.min.x, rect.min.y + 3.0), vec2(3.0, height - 6.0));
             painter.rect_filled(edge, 1.5, t.accent);
         }
         if resp.has_focus() {
             painter.rect_stroke(rect.shrink(1.0), 4.0, egui::Stroke::new(1.0, t.accent), egui::StrokeKind::Inside);
         }
-        let icon_rect = egui::Rect::from_min_size(egui::pos2(x0 + 18.0, cy - 8.5), vec2(17.0, 17.0));
+        let icon_rect = egui::Rect::from_min_size(egui::pos2(x0 + indent - 1.0, cy - 8.5), vec2(17.0, 17.0));
         if !page {
             icons::paint(&painter, icon_rect, icon, color);
         }
         let unread = page && self.unread.contains(&node.path);
+        let end = if self.compact { 48.0 } else { 26.0 };
         if unread {
-            painter.circle_filled(egui::pos2(rect.max.x - 29.0, cy), 3.5, t.accent);
+            painter.circle_filled(egui::pos2(rect.max.x - end - 3.0, cy), 3.5, t.accent);
         }
-        let font_size = if node.info.kind == NodeKind::Notebook { 15.0 } else { 14.0 };
-        let text_pos = egui::pos2(x0 + if page { 21.0 } else { 40.0 }, cy);
+        let font_size = if self.compact {
+            16.0
+        } else if node.info.kind == NodeKind::Notebook {
+            15.0
+        } else {
+            14.0
+        };
+        let text_pos = egui::pos2(x0 + indent + if page { 2.0 } else { 21.0 }, cy);
         let text_color = if active || unread || node.info.kind == NodeKind::Notebook { t.strong } else { ui.style().visuals.text_color() };
-        let trailing = if unread { 37.0 } else { 26.0 };
+        let trailing = end + if unread { 11.0 } else { 0.0 };
         // A locked page keeps room for its lock beside the name (issue #441).
         let lock_room = if node.info.read_only { 18.0 } else { 0.0 };
         let room = (rect.max.x - trailing - text_pos.x - lock_room).max(0.0);
@@ -7539,7 +7560,25 @@ impl NoteCraftApp {
         if show_label && let Some(l) = label {
             painter.text(egui::pos2(rect.max.x - trailing, cy), Align2::RIGHT_CENTER, l, egui::FontId::proportional(10.5), t.muted);
         }
-        if resp.hovered() {
+        if self.compact {
+            let at = egui::Rect::from_min_max(egui::pos2(rect.right() - 44.0, rect.top()), rect.max);
+            let more = ui.interact(at, resp.id.with("actions"), Sense::click());
+            if more.hovered() || more.has_focus() {
+                painter.rect_filled(at, 5.0, t.row_hover);
+            }
+            for dx in [-6.0, 0.0, 6.0] {
+                painter.circle_filled(at.center() + vec2(dx, 0.0), 1.7, t.muted);
+            }
+            let label = format!("{} {}", crate::tl_id!("ui.more"), node.info.title);
+            more.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label));
+            floating::button_menu(&more, |ui| {
+                ui.set_width(floating::MENU_W.min((ui.ctx().content_rect().width() - 32.0).max(0.0)));
+                ui.spacing_mut().interact_size.y = 44.0;
+                egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 96.0).max(44.0)).show(ui, |ui| {
+                    self.node_menu_items(ui, node, open, has_kids, acts);
+                });
+            });
+        } else if resp.hovered() {
             painter.text(plus_rect.center(), Align2::CENTER_CENTER, "+", egui::FontId::proportional(16.0), t.strong);
         }
         let enabled = ui.is_enabled();
@@ -7569,7 +7608,7 @@ impl NoteCraftApp {
             // With Ctrl (Cmd) or Shift, a page row is picked with others rather than opened
             // (issue #533); a click and Space or Enter from the keyboard alike.
             let held = ui.input(|i| i.modifiers);
-            if resp.interact_pointer_pos().is_some_and(|pos| plus_rect.contains(pos)) {
+            if !self.compact && resp.interact_pointer_pos().is_some_and(|pos| plus_rect.contains(pos)) {
                 acts.push(Act::Add(node.path.clone(), node.info.kind));
             } else if page && (held.command || held.shift) {
                 acts.push(Act::PickPage(node.path.clone(), held.shift && !held.command));
@@ -7656,10 +7695,11 @@ impl NoteCraftApp {
     // ---------- panels ----------
 
     fn top_bar(&mut self, ui: &mut Ui) {
+        let was_open = self.ribbon_peek;
         self.title_band(ui, true);
-        self.ribbon_bar(ui);
+        self.ribbon_bar(ui, was_open);
         // Below the ribbon, as OneNote can put it.
-        if self.qat.below && !self.qat.hidden {
+        if !self.compact && self.qat.below && !self.qat.hidden {
             let tokens = self.tokens;
             egui::Panel::top("quick-access").show(ui, |ui| {
                 ui.horizontal(|ui| self.quick_access(ui, tokens));
@@ -7681,6 +7721,10 @@ impl NoteCraftApp {
     /// the page's title, search and the window's buttons in one row, and under it the tab
     /// names. The File screen shows the first row only.
     fn title_band(&mut self, ui: &mut Ui, with_tabs: bool) {
+        if self.compact {
+            self.mobile_band(ui, with_tabs);
+            return;
+        }
         let t = self.tokens;
         let (tab, source, in_table) = (self.ribbon_tab.clone(), self.show_source, self.caret_in_table());
         #[cfg(feature = "voice")]
@@ -7759,51 +7803,7 @@ impl NoteCraftApp {
         // on a phone it does not run over the Quick Access Toolbar.
         let left_used = left.min_rect().right() - row.left();
         let search_width = (right.available_width() - left_used - 8.0).clamp(60.0, 200.0);
-        let hint = crate::tl_id!("ui.search_all_pages");
-        let rtl_hint = crate::bidi::paints(hint, None);
-        let mut hint_atom = crate::bidi::ui_label_atom(&right, hint, egui::TextStyle::Body, Some(right.visuals().weak_text_color()));
-        let before = if rtl_hint { self.search.clone() } else { String::new() };
-        if rtl_hint {
-            hint_atom.shrink = true;
-            hint_atom.grow = true;
-        }
-        let resp = right.add(
-            egui::TextEdit::singleline(&mut self.search)
-                .id(Id::new(("page-search", ui.ctx().viewport_id())))
-                .hint_text(hint_atom)
-                .desired_width(search_width),
-        );
-        // The paint atom has no built-in accessible text; keep the hint in logical order.
-        if rtl_hint {
-            resp.widget_info(|| egui::WidgetInfo::text_edit(right.is_enabled(), &before, &self.search, hint));
-        }
-        if self.focus_search {
-            resp.request_focus();
-            self.focus_search = false;
-        }
-        if resp.changed() && self.search != self.searched {
-            self.refresh_search();
-        }
-        // The query box keeps Enter for navigation rather than leaving the user with a
-        // mouse-only result list. Enter opens the result chosen with the arrow keys, or the
-        // first one when none was chosen (issue #370).
-        if self.dialog.is_none()
-            && resp.lost_focus()
-            && right.input(|input| input.key_pressed(Key::Enter))
-            && let Some(path) = self.hits.get(self.search_pick.unwrap_or(0)).or(self.hits.first()).map(|hit| hit.path.clone())
-        {
-            self.open_search_result(ui.ctx(), &path);
-        }
-        if resp.has_focus() && !self.hits.is_empty() {
-            let (down, up) = right.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::ArrowUp)));
-            let last = self.hits.len() - 1;
-            if down {
-                self.search_pick = Some(self.search_pick.map_or(0, |n| (n + 1).min(last)));
-            }
-            if up {
-                self.search_pick = self.search_pick.and_then(|n| n.checked_sub(1));
-            }
-        }
+        self.search_field(&mut right, search_width);
         // Issue #371: the page's title gets the room between the controls on both sides and
         // no more. It is centred on the window when it fits there, otherwise in the room it
         // has, and cut with an ellipsis rather than running under the search box. The whole
@@ -7843,6 +7843,55 @@ impl NoteCraftApp {
             handle.clone().on_hover_text(text.as_str());
         }
         ui.advance_cursor_after_rect(row);
+    }
+
+    fn search_field(&mut self, right: &mut Ui, search_width: f32) {
+        let hint = crate::tl_id!("ui.search_all_pages");
+        let rtl_hint = crate::bidi::paints(hint, None);
+        let mut hint_atom = crate::bidi::ui_label_atom(right, hint, egui::TextStyle::Body, Some(right.visuals().weak_text_color()));
+        let before = if rtl_hint { self.search.clone() } else { String::new() };
+        if rtl_hint {
+            hint_atom.shrink = true;
+            hint_atom.grow = true;
+        }
+        let resp = right.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .id(Id::new(("page-search", right.ctx().viewport_id())))
+                .hint_text(hint_atom)
+                .vertical_align(egui::Align::Center)
+                .desired_width(search_width),
+        );
+        // The paint atom has no built-in accessible text; keep the hint in logical order.
+        if rtl_hint {
+            resp.widget_info(|| egui::WidgetInfo::text_edit(right.is_enabled(), &before, &self.search, hint));
+        }
+        if self.focus_search {
+            resp.request_focus();
+            self.focus_search = false;
+        }
+        if resp.changed() && self.search != self.searched {
+            self.refresh_search();
+        }
+        // The query box keeps Enter for navigation rather than leaving the user with a
+        // mouse-only result list. Enter opens the result chosen with the arrow keys, or the
+        // first one when none was chosen (issue #370).
+        if self.dialog.is_none()
+            && resp.lost_focus()
+            && right.input(|input| input.key_pressed(Key::Enter))
+            && let Some(path) = self.hits.get(self.search_pick.unwrap_or(0)).or(self.hits.first()).map(|hit| hit.path.clone())
+        {
+            self.open_search_result(right.ctx(), &path);
+        }
+        if resp.has_focus() && !self.hits.is_empty() {
+            let (down, up) = right.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::ArrowUp)));
+            let last = self.hits.len() - 1;
+            if down {
+                self.search_pick = Some(self.search_pick.map_or(0, |n| (n + 1).min(last)));
+            }
+            if up {
+                self.search_pick = self.search_pick.and_then(|n| n.checked_sub(1));
+            }
+        }
     }
 
     /// The header's link to the ArtCraft Discord. It opens in the browser, as the other ArtCraft
@@ -8940,7 +8989,7 @@ impl NoteCraftApp {
     }
 
     /// The ribbon under the title row: tabs and their groups.
-    fn ribbon_bar(&mut self, ui: &mut Ui) {
+    fn ribbon_bar(&mut self, ui: &mut Ui, was_open: bool) {
         // A shortcut handled later in this frame may have just opened a modal.
         if self.dialog.is_some() || self.own_modal_open() {
             crate::keytips::suspend(ui.ctx());
@@ -9077,9 +9126,16 @@ impl NoteCraftApp {
                         .inner_margin(egui::Margin::symmetric(4, 0))
                         .stroke(egui::Stroke::new(1.0, tokens.container_border))
                         .show(ui, |ui| {
-                            ui.set_width(screen.width() - 8.0);
-                            ui.set_height(command_height);
-                            acts = ribbon::show(ui, &tab, source, &view, format, &tokens);
+                            let margin = if self.compact { 10.0 } else { 8.0 };
+                            ui.set_width((screen.width() - margin).max(0.0));
+                            // set_height resets the layout cursor. Reserve both rows before painting either one.
+                            let shortcuts = self.compact && view.has_page && !source && matches!(tab.as_str(), "Home" | "Insert" | "Draw");
+                            let extra = if shortcuts { mobile::TARGET + ui.spacing().item_spacing.y } else { 0.0 };
+                            ui.set_height(command_height + extra);
+                            if shortcuts {
+                                mobile::command_row(ui, &tab, &view, &tokens, &mut acts);
+                            }
+                            acts.extend(ribbon::show(ui, &tab, source, &view, format, &tokens));
                         });
                 })
                 .response;
@@ -9087,7 +9143,9 @@ impl NoteCraftApp {
             // A gallery the shown ribbon opened (Format Background, say) is over the page too, and
             // a click in it is still a click in the ribbon.
             let in_ribbon = |p: egui::Pos2| area.rect.contains(p) || ui.ctx().layer_id_at(p).is_some_and(|l| l.order == egui::Order::Foreground);
-            let clicked_away = ui.input(|i| i.pointer.any_pressed()) && pointer.is_some_and(|p| !in_ribbon(p) && p.y > self.band_bottom);
+            // A tap in the drawer can be below the newly opened ribbon.
+            // Only a press that started with the ribbon up can dismiss it.
+            let clicked_away = was_open && ui.input(|i| i.pointer.any_pressed()) && pointer.is_some_and(|p| !in_ribbon(p) && p.y > self.band_bottom);
             let used = acts.iter().any(|a| !matches!(a, ribbon::Act::Tab(_)));
             if used || clicked_away || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.ribbon_peek = false;
@@ -13781,7 +13839,8 @@ impl NoteCraftApp {
         let mut follow = self.mode_pref == ModePref::System;
         let follow_before = follow;
         // A sun or a moon in the theme's accent colour, instead of a line of text.
-        let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
+        let size = if self.compact { vec2(44.0, 44.0) } else { vec2(28.0, 24.0) };
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         let painter = ui.painter_at(rect);
         if resp.hovered() {
             painter.rect_filled(rect, 4.0, tokens.row_hover);
@@ -13802,6 +13861,10 @@ impl NoteCraftApp {
         egui::Popup::menu(&resp).show(|ui| {
             theme_grid(ui, current, &mut pick, &mut follow);
         });
+        self.theme_choice(ui, current, pick, follow, follow_before);
+    }
+
+    fn theme_choice(&mut self, ui: &mut Ui, current: Theme, mut pick: Option<(Mode, Accent)>, mut follow: bool, follow_before: bool) {
         // The same chooser, as a window, for the ribbon's Theme button.
         if self.theme_window {
             let mut open = true;
@@ -13838,13 +13901,13 @@ impl NoteCraftApp {
         let active_name =
             languages.iter().find(|language| language.code == active_code).map_or_else(|| active_code.clone(), |language| language.name.clone());
         let label = crate::i18n::format_message_id("ui.interface_language_language", &[("language", &active_name)]);
-        let (rect, resp) = ui.allocate_exact_size(vec2(58.0, 24.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(58.0, if self.compact { 44.0 } else { 24.0 }), Sense::click());
         if resp.hovered() {
             ui.painter().rect_filled(rect, 4.0, tokens.row_hover);
         }
         // A monochrome Fluent globe in the title bar's text colour, then the language's two-letter
         // code (the part before any dash, so "en-XA" shows "EN").
-        let globe = egui::Rect::from_min_size(rect.left_top() + vec2(6.0, 4.0), vec2(16.0, 16.0));
+        let globe = egui::Rect::from_min_size(rect.left_center() + vec2(6.0, -8.0), vec2(16.0, 16.0));
         crate::icons::coloured_svg("globe", include_bytes!("../assets/fluent/globe.svg"), tokens.band_text)
             .fit_to_exact_size(globe.size())
             .paint_at(ui, globe);
@@ -15276,28 +15339,53 @@ impl NoteCraftApp {
         };
         let shown = panel.show(ui, |ui| {
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                // In the one-tree layout the same button splits the panel and hides the
-                // notebooks, which is what pressing it in OneNote does. A phone-width window
-                // has no room for the split, so it has no button for it.
-                if !compact {
+            if compact {
+                ui.spacing_mut().interact_size.y = 44.0;
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    if ui.button(crate::tl_id!("ui.new_notebook")).clicked() {
+                        acts.push(Act::NewNotebook);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        for (expand, icon, name) in
+                            [(false, Icon::MoveUp, crate::tl_id!("ui.collapse_all")), (true, Icon::MoveDown, crate::tl_id!("ui.expand_all"))]
+                        {
+                            if icon_toggle(ui, icon, false, &self.tokens, name, name).clicked() {
+                                if expand {
+                                    self.expand_all();
+                                } else {
+                                    self.open.clear();
+                                }
+                            }
+                        }
+                    });
+                });
+                ui.columns(2, |cols| {
+                    self.new_section_button(&mut cols[0], &mut acts);
+                    self.new_page_button(&mut cols[1], &mut acts);
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    // In the one-tree layout the same button splits the panel and hides the
+                    // notebooks, which is what pressing it in OneNote does. A phone-width window
+                    // has no room for the split, so it has no button for it.
                     split_now = Self::bars_button_at(ui).clicked();
-                }
-                ui.label(egui::RichText::new(crate::tl_id!("ui.notebooks_2")).strong().color(self.tokens.strong));
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button(crate::tl_id!("ui.new_notebook")).clicked() {
-                    self.dialog = Some(Dialog::NewNotebook { name: String::new(), format: None, first: true, folder: None });
-                }
-                if ui.small_button(crate::tl_id!("ui.expand_all")).on_hover_text(crate::tl_id!("ui.open_every_level")).clicked() {
-                    self.open = self.collect_branches().into_iter().collect();
-                }
-                if ui.small_button(crate::tl_id!("ui.collapse_all")).clicked() {
-                    self.open.clear();
-                }
-                self.new_section_button(ui, &mut acts);
-                self.new_page_button(ui, &mut acts);
-            });
+                    ui.label(egui::RichText::new(crate::tl_id!("ui.notebooks_2")).strong().color(self.tokens.strong));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button(crate::tl_id!("ui.new_notebook")).clicked() {
+                        self.dialog = Some(Dialog::NewNotebook { name: String::new(), format: None, first: true, folder: None });
+                    }
+                    if ui.small_button(crate::tl_id!("ui.expand_all")).on_hover_text(crate::tl_id!("ui.open_every_level")).clicked() {
+                        self.open = self.collect_branches().into_iter().collect();
+                    }
+                    if ui.small_button(crate::tl_id!("ui.collapse_all")).clicked() {
+                        self.open.clear();
+                    }
+                    self.new_section_button(ui, &mut acts);
+                    self.new_page_button(ui, &mut acts);
+                });
+            }
             self.active_notebook_label(ui);
             ui.add_space(2.0);
             // A mouse drag in a pane must not scroll it: in the tree it is a click that
@@ -15478,6 +15566,7 @@ impl NoteCraftApp {
     fn new_section_button(&self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let target = self.new_section_parent();
         let button = egui::Button::new(crate::tl_id!("ui.new_section_button")).stroke(egui::Stroke::new(1.0, self.tokens.container_border));
+        let button = if self.compact { button.min_size(vec2(ui.available_width(), 44.0)).wrap() } else { button };
         let resp = ui.add_enabled(target.is_some(), button).on_hover_text(crate::tl_id!("ui.a_new_section_in_the_chosen_notebook"));
         if resp.clicked()
             && let Some((parent, kind)) = target
@@ -15508,6 +15597,7 @@ impl NoteCraftApp {
     fn new_page_button(&self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let target = self.new_page_parent();
         let button = egui::Button::new(crate::tl_id!("ui.new_page_button")).stroke(egui::Stroke::new(1.0, self.tokens.container_border));
+        let button = if self.compact { button.min_size(vec2(ui.available_width(), 44.0)).wrap() } else { button };
         let resp = ui.add_enabled(target.is_some(), button).on_hover_text(crate::tl_id!("ui.a_new_page_in_this_section"));
         if resp.clicked()
             && let Some(section) = target
@@ -16986,10 +17076,38 @@ impl NoteCraftApp {
         .clicked()
         {
             self.full_page = !self.full_page;
+            self.compact_full_page = self.compact && self.full_page;
+        }
+    }
+
+    fn default_format_picker(&mut self, ui: &mut Ui, current: PageFormat) {
+        let mut chosen = current;
+        let combo = if self.compact {
+            egui::ComboBox::from_id_salt("default-format").width(88.0).truncate()
+        } else {
+            egui::ComboBox::from_label(crate::tl_id!("ui.default_format"))
+        };
+        let combo = combo.selected_text(current.label()).show_ui(ui, |ui| {
+            for f in PageFormat::ALL {
+                ui.selectable_value(&mut chosen, f, f.label());
+            }
+        });
+        if self.compact {
+            combo.response.on_hover_text(crate::tl_id!("ui.default_format"));
+        }
+        if chosen != current && self.run("settings.default_format.set", &params(&[("format", chosen.id())])).is_some() {
+            self.say(crate::i18n::format_message_id(
+                "ui.new_pages_use_format_unless_the_notebook_or_section_2678c9f7e6",
+                &[("format", chosen.label())],
+            ));
         }
     }
 
     fn status_bar(&mut self, ui: &mut Ui) {
+        if self.compact {
+            self.mobile_footer(ui);
+            return;
+        }
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if self.editor.is_some() && !self.compact_list_fills() {
@@ -17006,7 +17124,7 @@ impl NoteCraftApp {
                 // Cut to the room the footer's controls leave, with the whole line on hover, so a
                 // long error never pushes the default-format control out of view.
                 let whole = self.status.clone();
-                let status_room = if self.compact { (ui.available_width() - 160.0).max(24.0) } else { (ui.available_width() - 480.0).max(160.0) };
+                let status_room = (ui.available_width() - 480.0).max(160.0);
                 // A line cut short opens whole when it is clicked or tapped: a touch screen has
                 // no hover to show it (issue #636).
                 let font = egui::TextStyle::Body.resolve(ui.style());
@@ -17039,14 +17157,11 @@ impl NoteCraftApp {
                     ui.label(egui::RichText::new(format!("{} - {state}", ed.format.label())).small().color(self.tokens.muted))
                         .on_hover_text(self.shown(&ed.dir));
                 }
-                // A phone-width window keeps only the default format's box here, without its
-                // labels or the folder summary, so the status beside it stays readable.
-                let compact = self.compact;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (current, source) = self.session.settings.global_format();
                     // Issue #371: counts, the folder and where the default comes from sit behind
                     // one Details control, so the footer keeps its save state and format in view.
-                    if !compact {
+                    {
                         let nodes: usize = self.session.tree().iter().map(|n| n.count()).sum();
                         let notebooks = crate::i18n::format_count_id("ui.n_notebook_n_notebooks", self.session.tree().len() as u64);
                         let items = crate::i18n::format_count_id("ui.n_item_n_items", nodes as u64);
@@ -17063,28 +17178,8 @@ impl NoteCraftApp {
                         });
                         ui.separator();
                     }
-                    let mut chosen = current;
-                    let combo = if compact {
-                        egui::ComboBox::from_id_salt("default-format")
-                    } else {
-                        egui::ComboBox::from_label(crate::tl_id!("ui.default_format"))
-                    };
-                    let combo = combo.selected_text(current.label()).show_ui(ui, |ui| {
-                        for f in PageFormat::ALL {
-                            ui.selectable_value(&mut chosen, f, f.label());
-                        }
-                    });
-                    if compact {
-                        combo.response.on_hover_text(crate::tl_id!("ui.default_format"));
-                    } else {
-                        ui.label(egui::RichText::new(crate::tl_id!("ui.new_pages")).small().color(self.tokens.muted));
-                    }
-                    if chosen != current && self.run("settings.default_format.set", &params(&[("format", chosen.id())])).is_some() {
-                        self.say(crate::i18n::format_message_id(
-                            "ui.new_pages_use_format_unless_the_notebook_or_section_2678c9f7e6",
-                            &[("format", chosen.label())],
-                        ));
-                    }
+                    self.default_format_picker(ui, current);
+                    ui.label(egui::RichText::new(crate::tl_id!("ui.new_pages")).small().color(self.tokens.muted));
                 });
             });
         });
@@ -17805,23 +17900,27 @@ impl NoteCraftApp {
             }
             Dialog::NewNotebook { name, format, first, folder } => {
                 let mut go = false;
+                let (width, anchor) = name_box_place(ctx, self.compact);
                 egui::Window::new(crate::tl_id!("ui.new_notebook"))
                     .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
                     .order(egui::Order::Foreground)
-                    .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                    .anchor(anchor.0, anchor.1)
                     .frame(modal_frame(&self.tokens))
                     .show(ctx, |ui| {
+                        ui.set_width(width);
+                        if self.compact {
+                            ui.spacing_mut().interact_size.y = 40.0;
+                        }
                         modal_title(ui, &self.tokens, crate::tl_id!("ui.new_notebook"));
-                        ui.set_min_width(420.0);
                         if let Some(folder) = folder.as_ref() {
                             let shown = self.shown(folder);
                             ui.label(crate::i18n::format_message_id("ui.new_notebook_goes_in_folder", &[("folder", &shown)]));
                             ui.add_space(4.0);
                         }
                         ui.label(crate::tl_id!("ui.name_2"));
-                        let r = ui.text_edit_singleline(name);
+                        let r = ui.add(egui::TextEdit::singleline(name).desired_width(width));
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                         if *first {
                             r.request_focus();
@@ -17882,9 +17981,8 @@ impl NoteCraftApp {
                     .anchor(anchor.0, anchor.1)
                     .frame(modal_frame(&self.tokens))
                     .show(ctx, |ui| {
+                        ui.set_width(width);
                         modal_title(ui, &self.tokens, &heading);
-                        ui.set_min_width(width);
-                        ui.set_max_width(width);
                         let kinds = parent_kind.may_contain();
                         if kinds.len() > 1 {
                             ui.label(crate::tl_id!("ui.what_to_add"));
@@ -20715,6 +20813,7 @@ impl NoteCraftApp {
             let _ = self.session.run("export.cancel", &Params::new());
             self.backstage = None;
         }
+        self.compact_layout(ctx);
         // The File screen takes the whole window while it is open, as it does in Office.
         if self.backstage.is_some() {
             self.title_band(ui, false);
@@ -20731,7 +20830,6 @@ impl NoteCraftApp {
             self.show_voice(ctx);
             return;
         }
-        self.compact_layout(ctx);
         if self.title_focus_pending && self.editor.is_some() && self.dialog.is_none() {
             self.title_focus_pending = false;
             if !self.hide_title {
@@ -20839,7 +20937,14 @@ fn theme_swatch(ui: &mut Ui, theme: Theme, selected: bool) -> egui::Response {
 
 fn format_picker(ui: &mut Ui, format: &mut Option<PageFormat>) {
     let selected = format.map(PageFormat::label).unwrap_or(crate::tl_id!("ui.inherit_notebook_section_or_global_setting"));
-    egui::ComboBox::from_label(crate::tl_id!("ui.page_format")).selected_text(selected).show_ui(ui, |ui| {
+    let label = crate::tl_id!("ui.page_format");
+    let picker = if crate::compact::is_compact(ui.ctx().content_rect().width()) {
+        ui.label(label);
+        egui::ComboBox::from_id_salt("new-item-format").width(ui.available_width()).truncate()
+    } else {
+        egui::ComboBox::from_label(label)
+    };
+    picker.selected_text(selected).show_ui(ui, |ui| {
         ui.selectable_value(format, None, crate::tl_id!("ui.inherit_notebook_section_or_global_setting"));
         for f in PageFormat::ALL {
             ui.selectable_value(format, Some(f), f.label());
@@ -20852,7 +20957,8 @@ fn _unused(_: Color32) {}
 
 /// A small square button that draws one icon, with an on state for the ones that toggle.
 fn icon_toggle(ui: &mut Ui, icon: Icon, on: bool, t: &Tokens, label: &str, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 22.0), Sense::click());
+    let size = if ui.spacing().interact_size.y >= 44.0 { vec2(44.0, 44.0) } else { vec2(26.0, 22.0) };
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
     if on || resp.hovered() {
         painter.rect_filled(rect, 4.0, if on { t.row_selected } else { t.row_hover });
@@ -22582,6 +22688,7 @@ mod keep_boxes_tests {
         let t = notecraft_store::testing::TempDir::new(name);
         let settings = notecraft_store::Settings::at(t.path().join("settings.toml"));
         settings.set("privacy_welcome_seen", "true").expect("settings");
+        settings.set("ui_language", "en").expect("English UI for control queries");
         let mut session = Session::new(&t.path().join("notebooks"), settings).expect("session");
         let sample = notecraft_engine::sample::create_sample(&mut session, None).expect("sample");
         let page = if html { sample.html_page.clone() } else { sample.md_page.clone() };
@@ -22637,6 +22744,55 @@ mod keep_boxes_tests {
         assert_eq!((ed.boxes[1].x, ed.boxes[1].y), (900.0, 40.0), "{what}: the right box stays put");
         assert_eq!(ed.boxes.iter().map(|c| c.blocks).sum::<usize>(), ed.blocks.len(), "{what}: every block is in a box");
         assert!(ed.boxes[1].blocks >= was + grew, "{what}: the new block went into the caret's box: {:?}", ed.boxes);
+    }
+
+    #[test]
+    fn mobile_navigation_keeps_the_open_page_and_returns_to_desktop() {
+        use egui_kittest::kittest::Queryable as _;
+        let (_t, page, mut h) = two_boxes(false, "mobile-nav");
+        h.set_size(vec2(360.0, 740.0));
+        h.run_steps(4);
+        assert!(h.state().compact_list_fills());
+        h.get_by_label("Full page").click();
+        h.run_steps(3);
+        assert!(h.state().full_page && h.state().compact_full_page);
+        h.get_by_label("Show the notebooks again").click();
+        h.run_steps(3);
+        assert!(h.state().compact_list_fills());
+        assert_eq!(h.state().editor.as_ref().unwrap().dir, page);
+        h.get_by_label("Full page").click();
+        h.run_steps(3);
+        assert!(h.state().full_page);
+        h.set_size(vec2(1100.0, 740.0));
+        h.run_steps(3);
+        assert!(!h.state().compact && !h.state().full_page);
+    }
+
+    #[test]
+    fn mobile_tools_open_the_full_ribbon_and_back_dismisses_it_first() {
+        use egui_kittest::kittest::Queryable as _;
+        let (_t, _page, mut h) = two_boxes(true, "mobile-tabs");
+        h.set_size(vec2(320.0, 640.0));
+        h.run_steps(4);
+        h.get_by_label("Full page").click();
+        h.run_steps(3);
+        h.get_by_label("More tabs").click();
+        h.run_steps(3);
+        for tab in ribbon::tabs(false, false) {
+            assert!(h.query_all_by_label(tab).next().is_some(), "{tab}");
+        }
+        h.get_by_label("Review").click();
+        h.run_steps(3);
+        assert_eq!(h.state().ribbon_tab, "Review");
+        assert!(h.state().ribbon_peek);
+        assert!(h.state_mut().system_back());
+        let events = h.state_mut().take_events();
+        h.input_mut().events.extend(events);
+        h.run_steps(3);
+        assert!(!h.state().ribbon_peek && h.state().full_page);
+        assert!(h.state_mut().system_back());
+        h.run_steps(3);
+        assert!(h.state().compact_list_fills());
     }
 
     #[test]

@@ -335,15 +335,36 @@ pub fn show(
     let mut acts = Vec::new();
     let mut scroll_regions = [egui::Rect::NOTHING; 2];
     egui::Frame::NONE.fill(t.panel).show(ui, |ui| {
+        let narrow = crate::compact::is_compact(ui.available_width());
+        if narrow {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().interact_size.y = 44.0;
+                let width = (ui.available_width() - ui.spacing().item_spacing.x) * 0.5;
+                if ui.add_sized([width, 44.0], egui::Button::new(crate::tl_id!("ui.back_to_the_notebook")).wrap()).clicked() {
+                    acts.push(Act::Close);
+                }
+                egui::ComboBox::from_id_salt("file-page").selected_text(side_name(page)).width(width).truncate().show_ui(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = 44.0;
+                    for (name, built) in SIDE {
+                        if ui.selectable_label(page == name, side_name(name)).clicked() {
+                            acts.push(side_action(name, built));
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
         ui.horizontal_top(|ui| {
-            scroll_regions[0] = egui::ScrollArea::vertical()
-                .id_salt("file-sections")
-                .auto_shrink([true, false])
-                .show(ui, |ui| {
-                    side_bar(ui, page, t, &mut acts);
-                })
-                .inner_rect;
-            ui.add_space(14.0);
+            if !narrow {
+                scroll_regions[0] = egui::ScrollArea::vertical()
+                    .id_salt("file-sections")
+                    .auto_shrink([true, false])
+                    .show(ui, |ui| {
+                        side_bar(ui, page, t, &mut acts);
+                    })
+                    .inner_rect;
+                ui.add_space(14.0);
+            }
             let render_page = |ui: &mut Ui| {
                 // Options has its list of categories beside its 720 point column.
                 let widest = if page == "Options" { 720.0 + OPTIONS_LIST_ROOM } else { 760.0 };
@@ -416,6 +437,16 @@ fn side_name(name: &str) -> &str {
     }
 }
 
+fn side_action(name: &'static str, built: bool) -> Act {
+    if name == "Print" {
+        Act::Print
+    } else if built {
+        Act::Page(name)
+    } else {
+        Act::NotBuilt(name)
+    }
+}
+
 fn side_bar(ui: &mut Ui, page: &str, t: &Tokens, acts: &mut Vec<Act>) {
     let width = (ui.available_width() * 0.22).clamp(94.0, 170.0);
     ui.vertical(|ui| {
@@ -437,13 +468,7 @@ fn side_bar(ui: &mut Ui, page: &str, t: &Tokens, acts: &mut Vec<Act>) {
             let note = (!built).then(|| crate::tl_id!("ui.not_built_2"));
             let resp = settings_ui::nav_item(ui, side_name(name), selected, !built, note, t);
             if resp.clicked() {
-                acts.push(if name == "Print" {
-                    Act::Print
-                } else if built {
-                    Act::Page(name)
-                } else {
-                    Act::NotBuilt(name)
-                });
+                acts.push(side_action(name, built));
             }
         }
     });
@@ -738,7 +763,7 @@ fn open_page(
                 egui::FontId::monospace(11.0),
                 t.muted,
             );
-            painter.text(egui::pos2(rect.right() - 18.0, rect.center().y), Align2::CENTER_CENTER, "›", egui::FontId::proportional(25.0), t.accent);
+            painter.text(egui::pos2(rect.right() - 18.0, rect.center().y), Align2::CENTER_CENTER, "вЂє", egui::FontId::proportional(25.0), t.accent);
             let name = notebook.info.title.clone();
             let accessible_name = crate::i18n::format_message_id("ui.open_name", &[("name", &name)]);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, accessible_name.clone()));
@@ -866,7 +891,7 @@ fn about_page(
     let ubuntu_licence = format!("Ubuntu ({})", crate::tl_id!("ui.licence"));
     egui::CollapsingHeader::new(ubuntu_licence).id_salt("ubuntu-font-licence").show(ui, |ui| {
         // i18n-exempt: the font's copyright notice, quoted as its licence gives it.
-        ui.label("Copyright © 2010, 2011 Canonical Ltd.");
+        ui.label("Copyright В© 2010, 2011 Canonical Ltd.");
         let licence = include_str!("../../../assets/fonts/UFL-Ubuntu.txt");
         ui.add(egui::Label::new(egui::RichText::new(licence).size(11.5).color(t.text)).wrap());
     });

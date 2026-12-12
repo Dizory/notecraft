@@ -210,7 +210,7 @@ pub fn menu_row(ui: &mut Ui, glyph: Option<Glyph>, label: &str, t: &Tokens) -> R
     // Context-menu parents can report the full remaining window width. Cap the row so a
     // four-item menu does not become a large empty ribbon across the page.
     let width = ui.available_width().min(MENU_W);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H.max(ui.spacing().interact_size.y)), Sense::click());
     take_first_row(ui, &resp);
     let painter = ui.painter_at(rect);
     if resp.hovered() || resp.has_focus() {
@@ -262,7 +262,7 @@ pub fn menu_row_shortcut(ui: &mut Ui, glyph: Option<Glyph>, label: &str, shortcu
 pub fn menu_row_danger(ui: &mut Ui, glyph: Option<Glyph>, label: &str, t: &Tokens) -> Response {
     let label = crate::tl!(label);
     let width = ui.available_width().min(MENU_W);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H.max(ui.spacing().interact_size.y)), Sense::click());
     take_first_row(ui, &resp);
     let painter = ui.painter_at(rect);
     if resp.hovered() || resp.has_focus() {
@@ -293,7 +293,7 @@ pub fn menu_row_danger(ui: &mut Ui, glyph: Option<Glyph>, label: &str, t: &Token
 pub fn menu_check_row(ui: &mut Ui, checked: bool, label: &str, t: &Tokens) -> Response {
     let label = crate::tl!(label);
     let width = ui.available_width().min(MENU_W);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H.max(ui.spacing().interact_size.y)), Sense::click());
     take_first_row(ui, &resp);
     let painter = ui.painter_at(rect);
     if resp.hovered() || resp.has_focus() {

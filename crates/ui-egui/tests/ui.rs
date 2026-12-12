@@ -3663,7 +3663,7 @@ fn picture_export_delivers_plain_svg_to_the_host_once_in_both_formats() {
 
 #[test]
 fn page_toolbar_is_docked_below_the_notes_even_at_phone_width() {
-    let (_tmp, mut app, sample) = sample_app("docked-page-toolbar");
+    let (_tmp, mut app, sample) = sample_app_with_ui_language("docked-page-toolbar", "en");
     app.open_path(&sample.html_page.to_string_lossy());
     let mut h = sized_harness(app, LIGHT, egui::vec2(400.0, 660.0));
     settle(&mut h);
@@ -6131,7 +6131,7 @@ fn a_new_section_button_adds_a_section_to_the_chosen_notebook() {
 #[test]
 fn a_new_page_button_adds_a_page_to_the_chosen_section_on_a_phone() {
     for phone in [false, true] {
-        let (_t, app, s) = sample_app("ui-new-page-button");
+        let (_t, app, s) = sample_app_with_ui_language("ui-new-page-button", "en");
         let mut h = harness(app, LIGHT);
         ask(&mut h, "ui.open", json!({"path": s.md_page.to_string_lossy()})).expect("open");
         settle(&mut h);
@@ -6171,7 +6171,7 @@ fn a_new_page_button_adds_a_page_to_the_chosen_section_on_a_phone() {
 /// keyboard, and a press on the window behind it lets it go, as Cancel does.
 #[test]
 fn the_new_section_box_fits_a_phone_and_goes_when_the_window_behind_is_used() {
-    let (_t, app, s) = sample_app("ui-new-section-phone");
+    let (_t, app, s) = sample_app_with_ui_language("ui-new-section-phone", "en");
     let mut h = harness(app, LIGHT);
     ask(&mut h, "ui.open", json!({"path": s.md_page.to_string_lossy()})).expect("open");
     settle(&mut h);
@@ -16379,7 +16379,7 @@ fn phone_harness(app: NoteCraftApp) -> Harness<'static, NoteCraftApp> {
 /// and the strips under the bars take the title band's colour.
 #[test]
 fn a_phone_keeps_everything_between_the_status_bar_and_the_navigation_bar() {
-    let (_t, mut app, s) = sample_app("ui-phone-system-bars");
+    let (_t, mut app, s) = sample_app_with_ui_language("ui-phone-system-bars", "en");
     app.open_path(&s.md_page.to_string_lossy());
     let mut h = phone_harness(app);
     let (top, bottom) = (24.0, 48.0);
@@ -16420,11 +16420,97 @@ fn panes(h: &mut Harness<'_, NoteCraftApp>) -> Value {
     ask(h, "ui.inspect", json!({})).expect("inspect")["panes"].clone()
 }
 
+#[test]
+fn phone_new_notebook_fits_above_the_keyboard() {
+    let _pixels = std::env::var_os("NOTECRAFT_UI_VISUAL_DIR").map(|_| support::gui::pixel_test());
+    let (_t, app, _) = sample_app_with_ui_language("phone-new-notebook", "en");
+    let mut h = sized_harness(app, LIGHT, egui::vec2(320.0, 680.0));
+    settle(&mut h);
+    h.get_by_label("New notebook").click();
+    settle(&mut h);
+    review(&mut h, "mobile-new-notebook");
+    for name in ["Cancel", "Create", "Page format"] {
+        let r = h.get_by_label(name).rect();
+        assert!(r.left() >= 0.0 && r.right() <= 320.5 && r.bottom() <= 340.0, "{name}: {r:?}");
+    }
+}
+
+#[test]
+fn phone_russian_commands_fit_when_the_keyboard_leaves_little_height() {
+    let _pixels = std::env::var_os("NOTECRAFT_UI_VISUAL_DIR").map(|_| support::gui::pixel_test());
+    let (_t, mut app, sample) = sample_app_with_ui_language("phone-russian", "ru");
+    app.open_path(&sample.html_page.to_string_lossy());
+    let mut h = sized_harness(app, LIGHT, egui::vec2(360.0, 720.0));
+    settle(&mut h);
+    review(&mut h, "mobile-ru-page");
+    h.set_size(egui::vec2(360.0, 328.0));
+    settle(&mut h);
+    assert!(h.state().page_rect().expect("canvas").height() > 150.0);
+    h.get_by_label("Другие вкладки").click();
+    settle(&mut h);
+    review(&mut h, "mobile-ru-tools");
+    for name in ["Вставка", "Рисовать", "Домой"] {
+        let r = h.get_by_label(name).rect();
+        assert!(r.left() >= 0.0 && r.right() <= 360.5 && r.bottom() <= 328.0, "{name}: {r:?}");
+    }
+    h.get_by_label("Вставка").click();
+    settle(&mut h);
+    review(&mut h, "mobile-ru-insert");
+    let table = h.query_all_by_label("Вставить таблицу").find(|n| n.rect().height() >= 44.0);
+    let bottom = table.expect("the touch row offers table insertion").rect().bottom();
+    let printout = h.query_all_by_label_contains("Печать файла").next().expect("classic file printout command").rect();
+    assert!(printout.top() >= bottom, "the ribbon {printout:?} overlaps the touch row ending at {bottom}");
+}
+
+#[test]
+fn phone_controls_fit_in_both_themes_and_the_row_menu_does_not_open_a_page() {
+    let _pixels = std::env::var_os("NOTECRAFT_UI_VISUAL_DIR").map(|_| support::gui::pixel_test());
+    for (width, theme) in [(320.0, LIGHT), (412.0, DARK)] {
+        let (_t, mut app, _) = sample_app_with_ui_language("phone-controls", "en");
+        app.expand_all();
+        let mut h = sized_harness(app, theme, egui::vec2(width, 740.0));
+        settle(&mut h);
+        let check = |h: &Harness<'_, NoteCraftApp>, labels: &[&str]| {
+            for label in labels {
+                let r = h.get_by_label(label).rect();
+                assert!(r.min.x >= 0.0 && r.max.x <= width + 0.5 && r.height() >= 43.5, "{label} must fit at {width}: {r:?}");
+            }
+        };
+        check(&h, &["File", "More tabs", "Expand all", "Collapse all", "Project X", "More... Project X"]);
+        review(&mut h, &format!("mobile-list-{width}"));
+        h.get_by_label("More... Project X").click();
+        settle(&mut h);
+        assert_eq!(panes(&mut h)["list"], json!(true));
+        assert!(h.query_all_by_label("New page").next().is_some());
+        review(&mut h, &format!("mobile-row-{width}"));
+        h.get_by_label("More... Project X").click();
+        settle(&mut h);
+        h.get_by_label("Project X").click();
+        settle(&mut h);
+        check(&h, &["Show the notebooks again", "More tabs", "File", "Home", "Insert", "Draw", "Page source", "Find in current note", "Full page"]);
+        review(&mut h, &format!("mobile-page-{width}"));
+        h.get_by_label("More tabs").click();
+        settle(&mut h);
+        check(&h, &["Home", "Insert", "Draw", "History", "Review", "View"]);
+        assert!(h.get_by_label("Review").rect().bottom() <= h.state().page_rect().expect("canvas below tools").top());
+        review(&mut h, &format!("mobile-tools-{width}"));
+        assert!(h.state_mut().system_back());
+        settle(&mut h);
+        assert_eq!(panes(&mut h)["list"], json!(false));
+        h.get_by_label("File").click();
+        settle(&mut h);
+        review(&mut h, &format!("mobile-file-{width}"));
+        h.get_by_label("Back to the notebook").click();
+        settle(&mut h);
+        assert_eq!(panes(&mut h)["list"], json!(false));
+    }
+}
+
 /// Issue #12: on a phone the notebooks list fills the window, a page chosen in it then fills
 /// the window, and Back (Android's button) or the page's Full page button bring the list back.
 #[test]
 fn a_phone_width_window_shows_the_notebooks_or_the_page_one_at_a_time() {
-    let (_t, mut app, _s) = sample_app("ui-phone-list-and-page");
+    let (_t, mut app, _s) = sample_app_with_ui_language("ui-phone-list-and-page", "en");
     app.expand_all();
     let mut h = phone_harness(app);
     settle(&mut h);
@@ -16495,7 +16581,7 @@ fn the_ribbon_is_folded_on_a_phone_and_not_on_the_desktop() {
 /// Back closes a dialog first, as its Cancel button would (the name box keeps Escape).
 #[test]
 fn back_closes_a_dialog_before_anything_else() {
-    let (_t, app, _s) = sample_app("ui-phone-back-dialog");
+    let (_t, app, _s) = sample_app_with_ui_language("ui-phone-back-dialog", "en");
     let mut h = phone_harness(app);
     settle(&mut h);
     h.get_by_label("New notebook").click();
@@ -19986,7 +20072,9 @@ fn file_search_reports_empty_results_and_opens_a_matching_page() {
 #[test]
 fn new_notebook_name_does_not_recapture_tab_focus() {
     let t = TempDir::new("ui-new-notebook-tab");
-    let mut h = harness(NoteCraftApp::new(session(&t)), LIGHT);
+    let s = session(&t);
+    s.settings.set("ui_language", "en").expect("English UI for control queries");
+    let mut h = harness(NoteCraftApp::new(s), LIGHT);
     settle(&mut h);
     h.get_by_label("New notebook").click();
     settle(&mut h);
@@ -24989,7 +25077,7 @@ fn a_pdf_attachment_is_previewed_page_by_page_in_the_code_view() {
 fn live_captions_bar_says_what_it_hears_and_opens_the_microphone_only_on_start() {
     use notecraft_model::PageFormat;
     for format in [PageFormat::Html, PageFormat::Cmgfm] {
-        let (_t, app, s) = sample_app("ui-live-captions");
+        let (_t, app, s) = sample_app_with_ui_language("ui-live-captions", "en");
         let page = if format == PageFormat::Html { &s.html_page } else { &s.md_page };
         let mut h = sized_harness(app, if format == PageFormat::Html { DARK } else { LIGHT }, egui::vec2(1400.0, 900.0));
         h.state_mut().open_path(&page.to_string_lossy());

@@ -3,6 +3,20 @@
 The Android app: the same egui window as the desktop, in an APK for 64-bit ARM phones and
 tablets with Android 8 (API 26) or later. An x86_64 APK can be built for emulators.
 
+## Phone controls
+
+- Tap the notebook icon to return to the tree. Tap the page icon to resume
+  the open page. The three dots on a row open the same actions as a right click.
+- The folder opens File. Pick the File section above its contents on narrow screens.
+- The three-line button opens all available tabs, Quick Access, theme and language.
+  Tap a tab to use its commands. Swipe the ribbon sideways for the rest of the
+  groups. Table and Source appear only when applicable.
+- With enough height, the bottom bar also offers Undo, Redo, Home, Insert and
+  Draw. The first row on those three tabs provides touch shortcuts. The full
+  ribbon stays available. Tap the status message to read it and the save state.
+- The [sync and sharing proposal](../docs/mobile-sync.md) describes future work.
+  Share still exports a copy.
+
 ## How it is put together
 
 - **The activity** is `NoteCraftActivity` ([`java/`](java/com/alientechsoftware/notecraft)), a
@@ -14,8 +28,9 @@ tablets with Android 8 (API 26) or later. An x86_64 APK can be built for emulato
   through JNI ([`crates/ui-egui/src/java.android.rs`](../crates/ui-egui/src/java.android.rs));
   nothing in Java calls into Rust. `build.sh` compiles it with `javac` and `d8` into `classes.dex`.
 - **The window** is eframe's native-activity backend drawing with wgpu (Vulkan, or OpenGL ES 3).
-  It runs `NoteCraftApp` from `crates/ui-egui`, unchanged. Narrower than 600 points the window uses
-  the phone layout ([`crates/ui-egui/src/compact.rs`](../crates/ui-egui/src/compact.rs)).
+  The [shared UI](../crates/ui-egui/src/app/mobile.rs) uses the
+  [phone layout](../crates/ui-egui/src/compact.rs) at widths below 600 points.
+  Touch devices also use it below 1000 points wide and 500 points high.
 - **Storage** ([`src/storage.rs`](src/storage.rs)): settings and logs in the app's internal
   storage; notebooks in `Android/data/com.alientechsoftware.notecraft/files/NoteCraft`, which can
   be copied off the device over USB.
